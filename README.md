@@ -1,184 +1,133 @@
-# IoT Condition Monitor
+# TempNode-C6
 
-An ESP32-C6 temperature monitor that publishes readings to AWS IoT Core. The device runs a Wi-Fi access point so a host PC can configure it (Wi-Fi credentials, OTA updates), and connects to your Wi-Fi network as a station to reach the cloud.
+TempNode-C6 is a prototype of an autonomous climate node designed for battery-powered, remote operation. It measures temperature and humidity with a DHT22 sensor and publishes the readings over MQTT, with no host PC or cable involved once it is deployed. It was inspired by home monitoring for independent living, where a small unattended sensor needs to keep reporting on its own, and it is built to be the sensing end of that kind of system.
 
+A scheduled GitHub Action reads the data back from the broker and a daily workflow draws a public chart, so the whole path from sensor to dashboard runs without any server of my own.
+
+![System architecture](docs/architecture.svg)
+
+## Live data
+
+![Temperature and humidity, last 7 days](https://raw.githubusercontent.com/albud456/TempNode-IoT/data/chart.png)
+
+The chart is generated automatically and shows the last 7 days (times in UTC):
+
+1. The node publishes temperature and humidity to an MQTT broker, which retains the latest message on each topic.
+2. A GitHub Action reads the retained readings and appends them to `data.csv` on the `data` branch. It is scheduled every 30 minutes; GitHub's scheduler is best-effort, so individual runs can be delayed or skipped.
+3. A second workflow runs once a day (05:17 UTC), plots the most recent 7 days from that file, and commits the image to the `data` branch.
+
+This README embeds that image directly from the `data` branch, so the README itself never changes. GitHub caches embedded images, so the chart can lag behind the latest run by a few hours.
+
+The full history stays in `data.csv`; the chart is a rolling window over it. Because the node is remote and its uplink is best-effort, the chart shows what the broker last held at each sample. If the node goes offline, the broker keeps serving the last retained value, so the timestamp inside each reading (not the time the sample was taken) is the reliable record of when it was measured. Gaps in the chart mean the node was offline or between samples.
+
+## Scope
+
+This repository is a working demo of the node and its data pipeline, not a care product. To keep it easy to inspect, it publishes non-personal sensor data to a public broker and shows the results in a public chart. A real home deployment would keep that data private (an authenticated, encrypted broker and no public dashboard) and would add alerting and a power budget measured in months. That is why security and low-power operation are the next steps for this project.
 
 ## Features
 
-- Temperature readings from DHT22 published to AWS IoT Core over MQTT with TLS (mutual authentication)
-- Built-in access point for local configuration from a host PC
-  - set Wi-Fi credentials
-  - push OTA firmware updates
-- Station mode for the uplink to AWS IoT
-- SNTP time sync
-- NVS for sta credential persistence
-- LED WiFi status
+- **Autonomous operation.** On boot the node loads saved Wi-Fi credentials, joins the network, syncs its clock, and starts publishing, with no interaction needed.
+- **Local provisioning.** The node runs its own WPA2-protected access point alongside the station connection. A small web page served from the device lets you:
+  - enter Wi-Fi credentials, which are stored in NVS and reused on every boot
+  - upload new firmware over the air
+  - view the current sensor reading, connection state and device time
+- **Over-the-air updates** with dual app partitions, so a new image is written to the inactive slot before the node switches to it.
+- **MQTT telemetry.** Temperature and humidity are published as separate messages with a UTC timestamp, retained by the broker.
+- **SNTP time sync** so every reading carries a trustworthy timestamp. Publishing is skipped until the clock is valid.
+- **Status LED** showing Wi-Fi state, and a **BOOT-button reset** that clears the saved credentials so the node can be re-provisioned.
+- **FreeRTOS structure.** Separate tasks for Wi-Fi management, the web server, SNTP and MQTT, communicating through queues and event groups.
 
-## How it works
+### Message format
 
-```mermaid
-flowchart LR
-    PC["Host PC<br/>configuration + OTA"] <-->|"Wi-Fi (device AP)"| DEV["ESP32-C6<br/>temperature monitor"]
-    DEV -->|"Wi-Fi (station)<br/>MQTT over TLS"| AWS["AWS IoT Core"]
-    AWS --> LOG["Tracking and logging"]
+Each reading is published to `<topic-prefix>/<client-id>/<temperature|humidity>`. The client ID is derived from the device's MAC address, so several nodes can share a broker.
+
+```json
+{"dt": 1764500000, "v": 21.40}
 ```
 
-1. The device starts its access point. Connect your PC to it to provide Wi-Fi credentials or upload firmware. 
-2. Using the saved credentials, the device joins your Wi-Fi network as a station.
-3. It connects to AWS IoT Core with its device certificate and publishes temperature.
-4. Readings are tracked and logged in AWS. 
+`dt` is the UTC epoch time of the reading and `v` is the value (°C or % relative humidity).
+
+## Firmware design
+
+All tasks are pinned to core 0 (the ESP32-C6 is single-core, so this is portable rather than functional).
+
+| Task | Priority | Role |
+| --- | --- | --- |
+| `mqtt_client_task` | 6 | Waits for the broker connection, reads the DHT22, publishes on an interval |
+| `wifi_reset_button` | 6 | Woken by a GPIO interrupt via a semaphore; requests a Wi-Fi disconnect and credential clear |
+| `wifi_app_task` | 5 | Central state machine for AP and station modes, driven by a message queue |
+| `http_server` (httpd) | 4 | Serves the configuration page, JSON endpoints and the OTA upload |
+| `sntp_sync` | 4 | Keeps the clock synchronised once the station has an IP |
+| `http_monitor` | 3 | Tracks connection and OTA status for the web page |
+
+The Wi-Fi task is the hub: Wi-Fi and IP events, web page requests and the reset button all post messages to its queue, and it decides what happens next (load or save credentials, start the web server, start MQTT, set the LED).
+
+## Security
+
+Security is a design goal of this project rather than an afterthought. See [Evolution](#evolution) for the reasoning.
+
+| Area | Status |
+| --- | --- |
+| Provisioning access point protected with WPA2-PSK | Done |
+| Device only publishes: it never subscribes to or acts on broker messages | Done |
+| Payloads contain only sensor readings, no personal or network information | Done |
+| TLS for the MQTT connection, with broker certificate verification | Planned |
+| Authentication for the web configuration and OTA endpoints | Planned |
+| Signed firmware images (secure boot / signature verification for OTA) | Planned |
+| Hardening of input handling and logging in the provisioning server | Planned |
+
+## Evolution
+
+The first version was a simple temperature monitor that pushed readings to a managed cloud IoT platform using per-device certificates. It worked, but the setup was heavy for a portfolio project and hard for anyone else to reproduce, so I moved to a standard MQTT broker. That change also made it possible to build the data pipeline in the open: a scheduled GitHub Action and a self-updating chart replace a cloud backend.
+
+Moving to a public, shared broker changed the threat model, and that is where security became a real part of the project. A device with a local configuration access point, a web server that accepts firmware, and an uplink to a broker I do not control has a much larger attack surface than a cloud-only sensor. Working through that list (anonymous brokers, unencrypted traffic, unauthenticated local endpoints, unsigned firmware) made it clear that connected devices cannot treat security as optional. Regulation such as the EU Cyber Resilience Act is moving the whole industry in the same direction, and security-aware embedded development is becoming a baseline skill rather than a specialty. Implementing it properly here, step by step, is both the right engineering decision and the most useful thing this project can show.
+
+### Next: low-power operation
+
+Testing the node outdoors showed that battery life, not connectivity, is what limits how long a remote node can run unattended. The next step is a low-power mode: keeping the radio and CPU off between samples (deep sleep with timer wake-up), bringing the access point and web server up only for provisioning or when requested, and publishing in short bursts. This has to be balanced against the clock (re-syncing time after each wake) and the publish interval the chart relies on.
 
 ## Hardware
 
 | Item | Details |
-|---|---|
-| Board | ESP32-C6 DevKitC-1 |
-| Sensor | DHT22 half-duplex, single-data-line protocol |
-| Wiring | **TODO: pin table** |
+| --- | --- |
+| Board | ESP32-C6-DevKitC-1 |
+| Sensor | DHT22 (AM2302), single-wire protocol read with timing-based driver code |
+| Inputs / outputs | BOOT button for credential reset, onboard RGB LED for status |
 
-## Requirements
-
-| Component | Version |
-|---|---|
-| Target | ESP32-C6 |
-| ESP-IDF | **v5.5.6** |
-| esp-aws-iot | `release/v3.1.x` @ `<commit>` (git submodule) |
-| Managed components | see `dependencies.lock` (e.g. `espressif/led_strip`) |
-
-The esp-aws-iot commit is recorded by the submodule. Show it with `git submodule status`.
-
-Newer ESP-IDF releases are untested with this project. Set up ESP-IDF following the [official guide](https://docs.espressif.com/projects/esp-idf/en/latest/get-started/index.html), and check out the tag above:
-
-```bash
-cd ~/esp-idf
-git checkout v5.5.6
-git submodule update --init --recursive
-./install.sh esp32c6
-```
+Pin assignments are defined in the project headers (`DHT_GPIO`, `WIFI_RESET_BUTTON`).
 
 ## Getting started
 
-### 1. Clone with submodules
-
-```bash
-git clone --recursive <repo-url>
-cd iot-condition-monitor
-```
-
-If you cloned without `--recursive`:
-
-```bash
-git submodule update --init --recursive
-```
-
-### 2. Add your AWS credentials
-
-The firmware embeds three files from `main/certs/`. They are **not** in the repository. See [`main/certs/README.md`](main/certs/README.md) for what they are and how to get them.
-
-### 3. Build
-
-Open a fresh terminal (one ESP-IDF version per shell):
+Developed with ESP-IDF v5.5.6; newer releases are untested.
 
 ```bash
 . ~/esp-idf/export.sh
 idf.py set-target esp32c6
+idf.py menuconfig          # broker URI, topic prefix, client ID prefix, QoS, retain, publish interval
 idf.py build
+idf.py -p /dev/ttyACM0 flash monitor
 ```
 
-### 4. Flash and monitor
+Project defaults live in `sdkconfig.defaults`. Editing it has no effect once a generated `sdkconfig` exists, so delete `sdkconfig` and run `idf.py reconfigure` to pick up changes.
 
-```bash
-idf.py -p /dev/ttyACM0 flash monitor     # or /dev/ttyUSB0, depending on the board
-```
+### First-time setup
 
-Exit the monitor with `Ctrl+]`. If flashing cannot connect, hold BOOT, tap RESET, release BOOT, and retry.
+1. Power the node. With no saved credentials it starts only its access point.
+2. Join the access point from a phone or PC and open the configuration page.
+3. Enter your Wi-Fi name and password. The node saves them, joins your network and begins publishing.
+4. To change networks later, press the BOOT button to clear the saved credentials and repeat from step 2.
 
-On WSL2, USB devices must be attached first with [usbipd-win](https://github.com/dorssel/usbipd-win): `usbipd attach --wsl --busid <BUSID>` from an admin PowerShell.
-
-## Configuration
-
-Project settings live in `sdkconfig.defaults` (committed). 
-Editing `sdkconfig.defaults` has no effect once a generated `sdkconfig` exists. Delete `sdkconfig` and reconfigure:
-
-```bash
-rm sdkconfig
-idf.py reconfigure
-```
-
-## AWS IoT setup
-
-1. In the AWS IoT Core console, create a **Thing** for the device.
-2. Create and activate a **certificate** for it, and download the device certificate and private key. The private key can only be downloaded when the certificate is created.
-3. Create an **IoT policy** and attach it to the certificate. Scope it to your client ID and topic, for example:
-
-   ```json
-   {
-     "Version": "2012-10-17",
-     "Statement": [
-       {
-         "Effect": "Allow",
-         "Action": "iot:Connect",
-         "Resource": "arn:aws:iot:<region>:<account-id>:client/<client-id>"
-       },
-       {
-         "Effect": "Allow",
-         "Action": "iot:Publish",
-         "Resource": "arn:aws:iot:<region>:<account-id>:topic/<your-topic>"
-       }
-     ]
-   }
-   ```
-
-4. Attach the certificate to the Thing, and note your account's **device data endpoint**.
-5. Put the credential files in `main/certs/` as described in its README.
-
-To check that data is arriving, subscribe to the topic in the console's **MQTT test client**.
+Firmware updates are uploaded from the same page as a `.bin` file; the node restarts into the new image once the update succeeds.
 
 ## Project structure
 
-```text
-.
-├── CMakeLists.txt
-├── dependencies.lock          # pinned managed components
-├── sdkconfig.defaults         # committed project settings
-├── components/
-│   └── esp-aws-iot/           # git submodule (AWS IoT Device SDK for ESP32)
-└── main/
-    ├── CMakeLists.txt
-    └── certs/                 # AWS credentials (gitignored, see its README)
 ```
-
-## Known limitations
-
-- **Legacy AWS IoT SDK.** The project uses the 3.x API of the AWS IoT Device SDK (`release/v3.1.x` of esp-aws-iot). Upstream no longer maintains 3.x. A migration to the current LTS (coreMQTT) API is planned. See AWS's [MQTT migration guide](https://aws.github.io/aws-iot-device-sdk-embedded-C/latest/docs/doxygen/output/html/mqtt_migration.html).
-- **TODO: other known issues**
-
-
-## Security Architecture & Threat Mitigation
-
-When designing an embedded IoT device that operates dual Wi-Fi modes—acting as both a local Access Point (AP) for provisioning and a Station (STA) for cloud telemetry—the attack surface expands beyond standard cloud-only architectures. This section outlines how the security posture of this project evolved, the risks discovered during review, and the hardening strategies implemented.
-
-### How We Got Here: The Threat Evolution
-
-1. **The Cloud-Only Baseline:** Initially, the device was designed to connect directly to AWS IoT Core using mutual authentication (mTLS). While secure for production cloud transport, it required complex certificate provisioning and ongoing management.
-2. **The Public Broker:** To keep the project lightweight, accessible, and easy to demonstrate via a live web dashboard without cloud backend overhead, the goal is to integrate a public MQTT test broker (such as HiveMQ). 
-3. **The Local Provisioning Exposure:** To make the device configurable without hardcoding credentials, it spins up an AP and hosts a local web server for Wi-Fi setup and Over-The-Air (OTA) updates. 
-
-4. **Identified Vulnerabilities:** 
-   * **Public Broker Anonymity:** Public brokers feature zero authentication and open topic namespaces, meaning anyone can sniff unencrypted traffic or inject malicious payloads.
-   * **Unencrypted AP Probing:** Leaving the configuration AP open (unsecured) allows anyone within radio range to sniff or join the network.
-   * **LAN & AP Lateral Movement:** Once connected to the local IP or provisioning AP, unauthenticated endpoints could theoretically allow arbitrary firmware flashes or credential modification.
-
----
-
-### Proposed Steps & Mitigations Taken
-
-To balance viewable data sharing using a public broker while maintaining robust embedded security, the following defensive engineering practices are propsed to be integrated into the architecture:
-
-| Threat Vector | Mitigation Strategy | Implementation Details |
-|---|---|---|
-| **Public Broker Injection / Malicious Control** | One-Way Telemetry Only (No Subscriptions) | The C firmware is strictly configured to **publish** sensor telemetry and never subscribe to or execute incoming messages from the broker, ensuring external actors cannot command the device. |
-| **Data Interception / Sniffing** | Zero Sensitive Data & High-Entropy Topics | Payloads are scrubbed of all personal identifiers or local network info (transmitting only synthetic telemetry), and communicated over obscure, high-entropy topic namespaces to prevent casual sniffing. |
-| **Plaintext Sniffing (Provisioning)** | WPA2/WPA3 AP Encryption | The device's configuration Access Point requires a secure pre-shared key, preventing drive-by packet sniffing of entered Wi-Fi credentials during initial setup. |
-| **LAN Lateral Movement** | Administrative Authorization | Local web server endpoints handling sensitive settings and OTA updates require session validation or device-specific authentication tokens rather than trusting the local network blindly. |
-| **Malicious Firmware Injection** | Cryptographic OTA Verification | Firmware binaries undergo integrity and signature validation before being written to non-volatile flash storage. |
+.
+├── main/                 # firmware sources and embedded web page assets
+├── docs/                 # architecture diagram
+├── partitions.csv        # custom layout: NVS, two OTA app slots, SPIFFS
+├── sdkconfig.defaults    # committed project settings
+├── dependencies.lock     # pinned managed components
+├── scripts/              # supporting scripts (data plotting)
+└── .github/workflows/    # scheduled data logging and daily chart
+```
