@@ -217,37 +217,51 @@ static esp_err_t http_server_favicon_ico_handler(httpd_req_t *req)
  {
     esp_ota_handle_t ota_handle;
 
-    char ota_buff[1024]; //may need to be expanded
-    int content_length = req->content_len;
-    int content_recieved = 0;
-    int recv_len;
     bool is_req_body_started = false;
     bool flash_succesful = false;
-
+    char ota_buff[OTA_BUF_SIZE]; 
+    size_t content_length = req->content_len;
+    int content_recieved = 0;
+    int recv_len;
+    esp_err_t err;
+    
     const esp_partition_t *update_partition = esp_ota_get_next_update_partition(NULL);
 
     do
-    {
+    {   
+        // Read the next chunk of the request body (up to sizeof(ota_buff) bytes).
+        // A negative return means a socket error or timeout.
         if ((recv_len = httpd_req_recv(req, ota_buff, MIN(content_length, sizeof(ota_buff)))) < 0)
         {
             //Check timeout occured
-            if(recv_len == HTTPD_SOCK_ERR_TIMEOUT)
+            if(recv_len == HTTPD_SOCK_ERR_TIMEOUT)  
             {
                 ESP_LOGI(TAG, "http_server_OTA_update_handler: Socket Timeout");
                 continue; //retry recieving if timeout occurs
             }
+            
             ESP_LOGI(TAG, "http_server_OTA_update_handler: OTA other error %d", recv_len);
+            if (is_req_body_started) {
+                esp_ota_abort(ota_handle);
+            }
             return ESP_FAIL;
         }
+        // Otherwise, successful read
         printf("http_server_OTA_update_handler: OTA RX: %d of %d\r", content_recieved, content_length);
 
         //check if initial block of data, if so, it will have the information in the header
         if(!is_req_body_started)
         {
-            is_req_body_started = true;
             //get the location of the .bin file content (remove the web from data)
-            char *body_start_p = strstr(ota_buff, OTA_BUFFER_START) + strlen(OTA_BUFFER_START);
-            int body_part_len = recv_len - (body_start_p - ota_buff);
+            char *marker = memmem(ota_buff, recv_len, OTA_BUFFER_START, strlen(OTA_BUFFER_START));
+            if (marker == NULL) {
+                ESP_LOGE(TAG, "OTA: multipart header not found in first chunk");
+                http_server_monitor_send_message(HTTP_MSG_OTA_UPDATE_FAIL);
+                return ESP_FAIL;
+            }
+
+            char *body_start_p = marker + strlen(OTA_BUFFER_START);
+            int body_part_len = recv_len - (int)(body_start_p - ota_buff);
             printf("http_server_OTA_update_handler: OTA file size: %d\r\n", content_length);
 
             esp_err_t err = esp_ota_begin(update_partition, OTA_SIZE_UNKNOWN, &ota_handle);
@@ -260,19 +274,32 @@ static esp_err_t http_server_favicon_ico_handler(httpd_req_t *req)
             {
                 printf("http_server_OTA_update_handler: writing to partition subtype %d at offset 0x%lx\r\n", update_partition->subtype, update_partition->address);
             }
+            is_req_body_started = true;
             //write first part of data
-            esp_ota_write(ota_handle, body_start_p, body_part_len);
+            err = esp_ota_write(ota_handle, body_start_p, body_part_len);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "esp_ota_write failed: %s", esp_err_to_name(err));
+                esp_ota_abort(ota_handle);
+                http_server_monitor_send_message(HTTP_MSG_OTA_UPDATE_FAIL);
+                return ESP_FAIL;
+            }
             content_recieved += body_part_len;
         }
         else
         {
-            //write OTA data
-            esp_ota_write(ota_handle, ota_buff, recv_len);
+            //write OTA datas
+            err = esp_ota_write(ota_handle, ota_buff, recv_len);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "esp_ota_write failed: %s", esp_err_to_name(err));
+                esp_ota_abort(ota_handle);
+                http_server_monitor_send_message(HTTP_MSG_OTA_UPDATE_FAIL);
+                return ESP_FAIL;
+            }
             content_recieved += recv_len;
         }
     }while(recv_len > 0 && content_recieved < content_length);
-
-    if(esp_ota_end(ota_handle) == ESP_OK)
+    
+    if(is_req_body_started && esp_ota_end(ota_handle) == ESP_OK)
     {
         //update partition
         if(esp_ota_set_boot_partition(update_partition) == ESP_OK)
@@ -287,7 +314,11 @@ static esp_err_t http_server_favicon_ico_handler(httpd_req_t *req)
         }
     }
     else{
-        ESP_LOGI(TAG, "http_server_OTA_update_handler: esp_ota_end ERROR");
+        if (is_req_body_started) {
+            ESP_LOGE(TAG, "http_server_OTA_update_handler: esp_ota_end ERROR");
+        } else {
+            ESP_LOGW(TAG, "http_server_OTA_update_handler: no OTA data received");
+        }
     }
     if(flash_succesful) 
     { 
@@ -519,7 +550,6 @@ static httpd_handle_t http_server_configure(void)
                             HTTP_SERVER_MONITOR_CORE_ID
                             );
 
-    //TODO: create HTTP server message queue
     http_server_monitor_queue_handle = xQueueCreate(3, sizeof(http_server_queue_message_t));
     //the core that the HTTP server task should run on
     config.core_id = HTTP_SERVER_TASK_CORE_ID;
