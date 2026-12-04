@@ -89,11 +89,8 @@ static void wifi_app_event_handler(void *arg, esp_event_base_t event_base, int32
 
             case WIFI_EVENT_STA_DISCONNECTED:
                 ESP_LOGI(TAG, "WIFI EVENT STA DISCONNECTED");
-
-                wifi_event_sta_disconnected_t *wifi_event_sta_disconnected = 
-                    (wifi_event_sta_disconnected_t*)malloc(sizeof(wifi_event_sta_disconnected_t));
-                *wifi_event_sta_disconnected = *((wifi_event_sta_disconnected_t*)event_data);
-                printf("WIFI_EVENT_STA_DISCONNECTED, reason code %d\n", wifi_event_sta_disconnected->reason);
+                const wifi_event_sta_disconnected_t *d = event_data;
+                printf("WIFI_EVENT_STA_DISCONNECTED, reason code %d\n", d->reason);
 
                 if(g_retry_number < MAXIMUM_CONNECTION_RETRIES)
                 {
