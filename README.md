@@ -1,6 +1,6 @@
 # TempNode-C6
 
-TempNode-C6 is a prototype of an autonomous climate node designed for battery-powered, remote operation. It measures temperature and humidity with a DHT22 sensor and publishes the readings over MQTT, with no host PC or cable involved once it is deployed. It was inspired by home monitoring for independent living, where a small unattended sensor needs to keep reporting on its own, and it is built to be the sensing end of that kind of system.
+TempNode-C6 is a prototype of an autonomous climate node designed for battery-powered, remote operation. It measures temperature and humidity with a DHT22 sensor and publishes the readings over MQTT, with no host PC or cable involved once it is deployed. The idea was inspired from aiding an elderly family member: A small unattended sensor that keeps watch over conditions in their home and keeps reporting on its own, so family who live elsewhere can check in remotely while the person keeps living independently. A possible later extension is closing the loop with a heating element to hold a room setpoint.
 
 A scheduled GitHub Action reads the data back from the broker and a daily workflow draws a public chart, so the whole path from sensor to dashboard runs without any server of my own.
 
@@ -22,7 +22,7 @@ The full history stays in `data.csv`; the chart is a rolling window over it. Bec
 
 ## Scope
 
-This repository is a working demo of the node and its data pipeline, not a care product. To keep it easy to inspect, it publishes non-personal sensor data to a public broker and shows the results in a public chart. A real home deployment would keep that data private (an authenticated, encrypted broker and no public dashboard) and would add alerting and a power budget measured in months. That is why security and low-power operation are the next steps for this project.
+This repository is a working demo of the node and its data pipeline, not a deployed product. To keep it easy to inspect, it publishes non-personal sensor data to a public broker and shows the results in a public chart. A real home deployment would keep that data private (an authenticated, encrypted broker and no public dashboard) and would add alerting and a power budget measured in months. That is why security and low-power operation are the next steps for this project.
 
 ## Features
 
