@@ -53,15 +53,26 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
 
 void mqtt_client_init_and_start(void)
 {
+    // Prevent duplicate client inits
+    if (s_mqtt_client != NULL) return;
+    
     s_mqtt_client = esp_mqtt_client_init(&s_mqtt_cfg);
-    if(s_mqtt_client == NULL) 
+    if (s_mqtt_client == NULL)
     {
         ESP_LOGW(TAG, "Failed to initialize MQTT client");
         return;
     }
-    esp_mqtt_client_register_event(s_mqtt_client, ESP_EVENT_ANY_ID, mqtt_event_handler, s_mqtt_client);
-    esp_mqtt_client_start(s_mqtt_client);
 
+    esp_err_t err = esp_mqtt_client_register_event(s_mqtt_client, ESP_EVENT_ANY_ID,
+                                               mqtt_event_handler, s_mqtt_client);
+    if (err == ESP_OK) {
+        err = esp_mqtt_client_start(s_mqtt_client);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "MQTT start failed: %s", esp_err_to_name(err));
+        esp_mqtt_client_destroy(s_mqtt_client);
+        s_mqtt_client = NULL;      // allows a retry on the next got-IP event
+    }
 }
 
 
@@ -158,10 +169,6 @@ static int mqtt_publish_telemetry(void)
 
 static void mqtt_client_task(void *pvParameters)
 {
-    // Initialize and start the client connection
-    mqtt_client_config();
-    // mqtt_client_init_and_start();
-
     // Initialize sensor, called directly for simplicity
     setDHTgpio(DHT_GPIO);
 
@@ -190,6 +197,8 @@ void mqtt_client_start(void)
     // Create the event group to signal client connection state
     s_mqtt_event_group = xEventGroupCreate();
     
+    // Initialize config before running task
+    mqtt_client_config()
     // Start the mqtt client task
     xTaskCreatePinnedToCore(&mqtt_client_task, 
                             "mqtt_client_task",
