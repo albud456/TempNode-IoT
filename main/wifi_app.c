@@ -24,29 +24,29 @@
 #include "app_nvs.h"
 #include "telemetry.h"
 
-//For serial console messages and debugging
+// For serial console messages and debugging
 static const char TAG[] = "wifi_app";
 
-//Wifi app callback
+// Wifi app callback
 static wifi_connected_event_callback_t wifi_connected_event_cb;
 
-//Used for returning wifi config
-wifi_config_t *wifi_config = NULL; // TODO: consider static allocation
+// Allocate wifi config struct
+static wifi_config_t s_wifi_config = {0};
 
-//Used to track the number of retries when a connection fails
+// Used to track the number of retries when a connection fails
 static int g_retry_number;
 
-//wifi app event group handle and status bits. Signals if we are connecting from saved creds or http server input
+// Wifi app event group handle and status bits. Signals if we are connecting from saved creds or http server input
 static EventGroupHandle_t wifi_app_event_group;
 static const EventBits_t WIFI_APP_CONNECTING_USING_SAVED_CREDS_BIT     = BIT0;
 static const EventBits_t WIFI_APP_CONNECTING_FROM_HTTP_SERVER_BIT      = BIT1;
 static const EventBits_t WIFI_APP_USER_REQUESTED_STA_DISCONNECT_BIT    = BIT2;
 static const EventBits_t WIFI_APP_STA_CONNECTED_GOT_IP_BIT             = BIT3;
 
-//queue handle used to control main flow of events
+// Queue handle used to control main flow of events
 static QueueHandle_t wifi_app_queue_handle;
 
-//netif objects for station and access point
+// Netif objects for station and access point
 esp_netif_t* esp_netif_station = NULL;
 esp_netif_t* esp_netif_ap = NULL;  
 
@@ -156,6 +156,7 @@ static void wifi_app_default_settings_init(void)
   * 
   */
 static void wifi_app_soft_ap_config(void){
+    //TODO: If WIFI_AP_PASSWORD is shorter than 8 characters with WPA2, the driver will reject the config
     //Soft AP configuration
     wifi_config_t ap_config = {
         .ap = {
@@ -192,7 +193,7 @@ static void wifi_app_soft_ap_config(void){
  */
  static void wifi_app_connect_sta(void)
  {
-    ESP_ERROR_CHECK(esp_wifi_set_config(ESP_IF_WIFI_STA, wifi_app_get_wifi_config()));
+    ESP_ERROR_CHECK(esp_wifi_set_config(ESP_IF_WIFI_STA, &s_wifi_config));
     ESP_ERROR_CHECK(esp_wifi_connect());
  }
 /**
@@ -365,9 +366,78 @@ BaseType_t wifi_app_send_message(wifi_app_msg_e msgID)
     return xQueueSend(wifi_app_queue_handle, &msg, portMAX_DELAY);
 }
 
-wifi_config_t* wifi_app_get_wifi_config(void)
+esp_err_t wifi_app_set_sta_credentials(const char* ssid, size_t ssid_cap, const char* pass, size_t pass_cap)
 {
-    return wifi_config;
+if (ssid == NULL || pass == NULL || ssid_cap == 0 || pass_cap == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    size_t ssid_len = strnlen(ssid, ssid_cap);
+    size_t pass_len = strnlen(pass, pass_cap);
+
+    // strnlen returns the cap when no terminator was found inside the buffer
+    if (ssid_len == ssid_cap || pass_len == pass_cap) return ESP_ERR_INVALID_ARG;
+
+    if (ssid_len == 0 || ssid_len > sizeof(s_wifi_config.sta.ssid)) return ESP_ERR_INVALID_ARG;
+    if (pass_len != 0 && (pass_len < 8 || pass_len > (sizeof(s_wifi_config.sta.password)))) return ESP_ERR_INVALID_ARG;
+
+    // wipe config, then set the new credentials
+    memset(&s_wifi_config, 0, sizeof(s_wifi_config));
+    memcpy(s_wifi_config.sta.ssid, ssid, ssid_len);
+    memcpy(s_wifi_config.sta.password, pass, pass_len);
+
+    return ESP_OK;
+}
+
+esp_err_t wifi_app_get_ap_ssid(char *out_ssid, size_t out_cap)
+{
+    if (out_ssid == NULL || out_cap == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    // ssid[32] may lack a null terminator if all 32 bytes are populated
+    size_t len = strnlen((const char *)s_wifi_config.ap.ssid, sizeof(s_wifi_config.ap.ssid));
+    if (len >= out_cap) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    memcpy(out_ssid, s_wifi_config.ap.ssid, len);
+    out_ssid[len] = '\0';
+    return ESP_OK;
+}
+
+esp_err_t wifi_app_get_sta_ssid(char *out_ssid, size_t out_cap)
+{
+    if (out_ssid == NULL || out_cap == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    size_t len = strnlen((const char *)s_wifi_config.sta.ssid, sizeof(s_wifi_config.sta.ssid));
+    if (len >= out_cap) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    memcpy(out_ssid, s_wifi_config.sta.ssid, len);
+    out_ssid[len] = '\0';
+
+    return ESP_OK;
+}
+
+esp_err_t wifi_app_get_sta_password(char *out_password, size_t out_cap)
+{
+    if (out_password == NULL || out_cap == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    size_t len = strnlen((const char *)s_wifi_config.sta.password, sizeof(s_wifi_config.sta.password));
+    if (len >= out_cap) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    memcpy(out_password, s_wifi_config.sta.password, len);
+    out_password[len] = '\0';
+
+    return ESP_OK;
 }
 
 void wifi_app_set_callback(wifi_connected_event_callback_t cb)
@@ -390,10 +460,6 @@ void wifi_app_start(void)
 
     //disable default msgs to reduce clutter
     esp_log_level_set("wifi", ESP_LOG_NONE);
-
-    //allocate memory for the wifi config
-    wifi_config = (wifi_config_t*)malloc(sizeof(wifi_config_t));
-    memset(wifi_config, 0x00, sizeof(wifi_config_t));
 
     //create the message queue
     wifi_app_queue_handle = xQueueCreate(3, sizeof(wifi_app_queue_msg_t));

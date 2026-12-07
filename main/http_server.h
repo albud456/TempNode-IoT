@@ -17,7 +17,6 @@
 
 #define OTA_BUFFER_START        "\r\n\r\n"
 
-const size_t OTA_BUF_SIZE = 1024; //may need to be expanded
 
 /**
  * connection status for wifi

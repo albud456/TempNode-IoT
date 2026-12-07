@@ -34,25 +34,37 @@ _Static_assert(MAXIMUM_PASSWORD_LENGTH == sizeof(((wifi_config_t *)0)->sta.passw
 
 esp_err_t app_nvs_save_sta_creds(void)
 {
+    ESP_LOGI(TAG, "app_nvs_save_sta_credentials: Saving STA creds to Flash");
     nvs_handle handle;
     esp_err_t esp_err;
-    ESP_LOGI(TAG, "app_nvs_save_sta_credentials: Saving STA creds to Flash");
+    char ssid[MAXIMUM_SSID_LENGTH + 1] = {0};
+    char password[MAXIMUM_PASSWORD_LENGTH + 1] = {0};
 
-    wifi_config_t *wifi_sta_config = wifi_app_get_wifi_config();
-    if(wifi_sta_config == NULL)
-    {
-        return ESP_ERR_INVALID_STATE;
+    // Get stored STA SSID
+    esp_err = wifi_app_get_sta_ssid(ssid, sizeof(ssid));
+    if (esp_err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to get STA SSID: %s", esp_err_to_name(esp_err));
+        return esp_err;
     }
+
+    // Get stored STA Password
+    esp_err = wifi_app_get_sta_password(password, sizeof(password));
+    if (esp_err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to get STA password: %s", esp_err_to_name(esp_err));
+        return esp_err;
+    }
+    
+    // Open NVS handler
     esp_err = nvs_open(app_nvs_sta_creds_namespace, NVS_READWRITE, &handle);
     if(esp_err != ESP_OK)
     {
         ESP_LOGE(TAG, "error opening nvs handle: %s", esp_err_to_name(esp_err));
         return esp_err;
     }
-    esp_err = nvs_set_blob(handle, NVS_KEY_SSID, wifi_sta_config->sta.ssid, MAXIMUM_SSID_LENGTH);
+    esp_err = nvs_set_blob(handle, NVS_KEY_SSID, ssid, MAXIMUM_SSID_LENGTH);
     if(esp_err == ESP_OK)
     {
-        esp_err = nvs_set_blob(handle, NVS_KEY_PASSWORD, wifi_sta_config->sta.password, MAXIMUM_PASSWORD_LENGTH);
+        esp_err = nvs_set_blob(handle, NVS_KEY_PASSWORD, password, MAXIMUM_PASSWORD_LENGTH);
     }
     if(esp_err == ESP_OK)
     {
@@ -67,7 +79,7 @@ esp_err_t app_nvs_save_sta_creds(void)
     }
     else
     {
-        ESP_LOGI(TAG, "saved credentials for SSID '%.32s'", wifi_sta_config->sta.ssid);
+        ESP_LOGI(TAG, "saved credentials for SSID '%.32s'", ssid);
     }
 
     return esp_err;
@@ -75,69 +87,49 @@ esp_err_t app_nvs_save_sta_creds(void)
 
 bool app_nvs_load_sta_creds(void)
 {
+    ESP_LOGI(TAG, "app_nvs_load_sta_creds: loading sta creds from flash");
+    
     nvs_handle handle;
     esp_err_t esp_err;
-    ESP_LOGI(TAG, "app_nvs_load_sta_creds: loading sta creds from flash");
+    char ssid[MAXIMUM_SSID_LENGTH + 1] = {0};
+    char pass[MAXIMUM_PASSWORD_LENGTH + 1] = {0};
+    size_t ssid_len = MAXIMUM_SSID_LENGTH;
+    size_t pass_len = MAXIMUM_PASSWORD_LENGTH;
 
-    wifi_config_t *wifi_sta_config = wifi_app_get_wifi_config();
-    if(wifi_sta_config == NULL)
-    {
-        ESP_LOGE(TAG, "wifi config not allocated yet, call wifi_app_start first");
-        return false;
-    }
-    if(nvs_open(app_nvs_sta_creds_namespace, NVS_READONLY, &handle) == ESP_OK)
-    {
-
-        memset(wifi_sta_config, 0x00, sizeof(wifi_config_t));
-        size_t wifi_config_size = sizeof(wifi_config_t);
-        uint8_t *wifi_config_buff = (uint8_t*)malloc(sizeof(uint8_t) * wifi_config_size);
-        if(wifi_config_buff == NULL)
-        {
-            nvs_close(handle);
-            return false;
-        }
-        memset(wifi_config_buff, 0x00, wifi_config_size);
-
-        //load ssid
-        wifi_config_size = sizeof(wifi_sta_config->sta.ssid);
-        esp_err = nvs_get_blob(handle, NVS_KEY_SSID, wifi_config_buff, &wifi_config_size);
-        if(esp_err != ESP_OK)
-        {
-            free(wifi_config_buff);
-            ESP_LOGW(TAG, "app_nvs_load_sta_creds: %s no station SSID found in NVS", esp_err_to_name(esp_err));
-            nvs_close(handle);
-            memset(wifi_sta_config, 0x00, sizeof(wifi_config_t));
-            return false;
-        }
-        memcpy(wifi_sta_config->sta.ssid, wifi_config_buff, wifi_config_size);
-
-        //load password
-        wifi_config_size = sizeof(wifi_sta_config->sta.password);
-        esp_err = nvs_get_blob(handle, NVS_KEY_PASSWORD, wifi_config_buff, &wifi_config_size);
-        if(esp_err != ESP_OK)
-        {
-            free(wifi_config_buff);
-            ESP_LOGW(TAG, "app_nvs_load_sta_creds: %s no station password found in NVS", esp_err_to_name(esp_err));
-            memset(wifi_sta_config, 0x00, sizeof(wifi_config_t));
-            nvs_close(handle);
-            return false;
-        }
-        memcpy(wifi_sta_config->sta.password, wifi_config_buff, wifi_config_size);
-
-        free(wifi_config_buff);
-        nvs_close(handle);
-        if(wifi_sta_config->sta.ssid[0] == '\0')
-        {
-            // Both reads succeeded but the stored SSID is empty. Treat it as no credentials
-            memset(wifi_sta_config, 0x00, sizeof(wifi_config_t));
-            return false;
-        }
-        return true;
-    }
-    else{
+    esp_err = nvs_open(app_nvs_sta_creds_namespace, NVS_READONLY, &handle);
+    if (esp_err != ESP_OK) {
         ESP_LOGI(TAG, "no saved credentials");
         return false;
     }
+
+    esp_err = nvs_get_blob(handle, NVS_KEY_SSID, ssid, &ssid_len);
+    if (esp_err != ESP_OK) {
+        ESP_LOGW(TAG, "app_nvs_load_sta_creds: %s no station SSID found in NVS", esp_err_to_name(esp_err));
+        nvs_close(handle);
+        return false;
+    }
+
+    esp_err = nvs_get_blob(handle, NVS_KEY_PASSWORD, pass, &pass_len);
+    nvs_close(handle);
+    if (esp_err != ESP_OK) {
+        ESP_LOGW(TAG, "app_nvs_load_sta_creds: %s no station password found in NVS", esp_err_to_name(esp_err));
+        return false;
+    }
+    // append null terminator
+    ssid[MAXIMUM_SSID_LENGTH] = '\0';
+    pass[MAXIMUM_PASSWORD_LENGTH] = '\0';
+
+    if (ssid[0] == '\0') {
+        return false;
+    }
+
+    esp_err = wifi_app_set_sta_credentials(ssid, sizeof(ssid), pass, sizeof(pass));
+    if (esp_err != ESP_OK) {
+        ESP_LOGW(TAG, "invalid STA credentials in NVS: %s", esp_err_to_name(esp_err));
+        return false;
+    }
+
+    return true;
 }
 
 esp_err_t app_nvs_clear_sta_creds(void)

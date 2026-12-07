@@ -23,7 +23,7 @@ typedef void (*wifi_connected_event_callback_t)(void);
 #define WIFI_AP_SSID            "TempNode-C6"           //access point name
 #define WIFI_AP_PASSWORD        "123456789"             //password to connect
 #define WIFI_AP_CHANNEL         1                       //ap channel used
-#define WIFI_AP_SSID_HIDDEN     0                       //0 - hidden, 1 - visible
+#define WIFI_AP_SSID_HIDDEN     0                       //0 - visible, 1 - hidden (ESP-IDF ssid_hidden)
 #define WIFI_AP_MAX_CONNECTIONS 2                       //max num devices that can connect
 #define WIFI_AP_BEACON_INTERVAL 100                     //beacon interval in ms
 #define WIFI_AP_IP              "192.168.0.1"           //AP IP address
@@ -76,10 +76,72 @@ BaseType_t wifi_app_send_message(wifi_app_msg_e msgID);
 void wifi_app_start(void);
 
 /**
- * @brief gets the wifi configuration
- * 
+ * @brief Set the station (router) credentials and start connecting.
+ *
+ * Each string must be null-terminated within its stated capacity; if no
+ * terminator is found within the capacity, the call fails.
+ *
+ * @param ssid      SSID buffer. The string must be 1 to 32 bytes.
+ * @param ssid_cap  Size of the SSID buffer in bytes, including the terminator.
+ * @param pass      Password buffer. The string must be empty (open network)
+ *                  or 8 to 63 characters.
+ * @param pass_cap  Size of the password buffer in bytes, including the terminator.
+ *
+ * @return
+ *  - ESP_OK                 Config applied and connection attempt started
+ *  - ESP_ERR_INVALID_ARG    NULL pointer, missing terminator, or length out of range
+ *  - ESP_ERR_INVALID_STATE  Wifi not initialized
+ *  - Other esp_err_t        Error returned by the wifi driver
  */
-wifi_config_t* wifi_app_get_wifi_config(void);
+esp_err_t wifi_app_set_sta_credentials(const char* ssid, size_t ssid_cap, const char* pass, size_t pass_cap);
+
+
+/**
+ * @brief Getter for the Access Point (AP) SSID into a caller-provided buffer
+ *
+ * Reads up to 32 bytes from the internal static s_wifi_config.ap.ssid buffer
+ *
+ * @param out_ssid Destination buffer for the null-terminated SSID string. Must not be NULL.
+ * @param out_cap  Total byte capacity of out_ssid. Must be at least
+ *                 SSID length + 1 (up to 33 bytes for a full 32-byte SSID).
+ *
+ * @return
+ *     - ESP_OK: SSID copied and null-terminated in out_ssid.
+ *     - ESP_ERR_INVALID_ARG: out_ssid is NULL or out_cap is 0.
+ *     - ESP_ERR_INVALID_SIZE: out_cap cannot hold the SSID plus '\0'.
+ */
+esp_err_t wifi_app_get_ap_ssid(char *out_ssid, size_t out_cap);
+
+/**
+ * @brief Copy the Station (STA) SSID into a caller-provided buffer.
+ *
+ * @param out_ssid Destination buffer for the null-terminated SSID string.
+ *                      Must not be NULL.
+ * @param out_cap  Total byte capacity of out_ssid. Must be at least
+ *                      SSID length + 1 (up to 33 bytes for a full 32-byte SSID).
+ *
+ * @return
+ *     - ESP_OK: SSID copied and null-terminated in out_ssid.
+ *     - ESP_ERR_INVALID_ARG: out_ssid is NULL or out_cap is 0.
+ *     - ESP_ERR_INVALID_SIZE: out_cap cannot hold the SSID plus '\0'.
+ */
+esp_err_t wifi_app_get_sta_ssid(char *out_ssid, size_t out_cap);
+
+/**
+ * @brief Copy the Station (STA) password into a caller-provided buffer.
+ *
+ * @param out_password Destination buffer for the null-terminated password
+ *                          string. Must not be NULL.
+ * @param out_cap      Total byte capacity of out_password. Must be at least
+ *                          password length + 1 (up to 65 bytes for a full
+ *                          64-byte WPA2 password).
+ *
+ * @return
+ *     - ESP_OK: Password copied and null-terminated in out_password.
+ *     - ESP_ERR_INVALID_ARG: out_password is NULL or out_cap is 0.
+ *     - ESP_ERR_INVALID_SIZE: out_cap cannot hold the password plus '\0'.
+ */
+esp_err_t wifi_app_get_sta_password(char *out_password, size_t out_cap);
 
 /**
  * @brief sets the callback function

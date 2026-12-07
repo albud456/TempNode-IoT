@@ -23,6 +23,8 @@
 #include "sntp_time_sync.h"
 
 
+extern const size_t OTA_BUF_SIZE = 1024; //may need to be expanded
+
 //Tag used for ESP serial console messages
 static const char *TAG = "http_server";
 
@@ -366,7 +368,7 @@ static esp_err_t http_server_get_dht_sensor_readings_json_handler(httpd_req_t *r
         ESP_LOGE(TAG, "Failed to send /dhtSensor.json response");
     }
 
-    return ESP_OK;    
+    return ESP_OK;
 }
 
 /**
@@ -391,16 +393,10 @@ static esp_err_t http_server_wifi_connect_json_handler(httpd_req_t *req)
     }
 
     //update the wifi network configuration and let the wifi app know
-    wifi_config_t* wifi_config = wifi_app_get_wifi_config();
-    memset(wifi_config, 0x00, sizeof(wifi_config_t));
-    if (ssid_str != NULL) {
-        //use bounded copy
-        strncpy((char*)wifi_config->sta.ssid, ssid_str, sizeof(wifi_config->sta.ssid) - 1);
-        ESP_LOGI(TAG, "SSID: %s", wifi_config->sta.ssid);
-    }
-
-    if (pass_str != NULL) {
-        strncpy((char*)wifi_config->sta.password, pass_str, sizeof(wifi_config->sta.password) - 1);
+    esp_err_t cred_err = wifi_app_set_sta_credentials(ssid_str, sizeof(ssid_str), pass_str, sizeof(pass_str));
+    if (cred_err != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid wifi credentials");
+        return ESP_FAIL;
     }
     wifi_app_send_message(WIFI_APP_MSG_CONNECTING_FROM_HTTP_SERVER);
 
@@ -501,14 +497,20 @@ static esp_err_t http_server_get_local_time_json_handler(httpd_req_t *req)
 static esp_err_t http_server_get_ap_ssid_json_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "./apSSID.json Requested");
+
+    char ssid[33] = {0};
+    esp_err_t err = wifi_app_get_ap_ssid(ssid, sizeof(ssid));
+    if (err != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "failed to get AP SSID");
+        return ESP_FAIL;
+    }
     char ssidJSON[50];
+    int written = snprintf(ssidJSON, sizeof(ssidJSON), "{\"ssid\":\"%s\"}", ssid);
+    if (written < 0 || (size_t)written >= sizeof(ssidJSON)) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "JSON buffer overflow");
+        return ESP_FAIL;
+    }
     
-    wifi_config_t *wifi_config = wifi_app_get_wifi_config();
-    esp_wifi_get_config(ESP_IF_WIFI_AP, wifi_config);
-
-    char * ssid = (char*)wifi_config->ap.ssid;
-    sprintf(ssidJSON, "{\"ssid\":\"%s\"}", ssid);
-
     httpd_resp_set_type(req, "application/json");
     httpd_resp_send(req, ssidJSON, strlen(ssidJSON));
 
