@@ -376,49 +376,33 @@ static esp_err_t http_server_get_dht_sensor_readings_json_handler(httpd_req_t *r
  * @return ESP_OK
  */
 static esp_err_t http_server_wifi_connect_json_handler(httpd_req_t *req)
-{
-    ESP_LOGI(TAG, "/wifiConnect.json requested");
-    size_t len_ssid = 0, len_pass = 0;
-    char *ssid_str = NULL, *pass_str = NULL;
+{   
 
-    //get SSID header
-    len_ssid = httpd_req_get_hdr_value_len(req, "my-connect-ssid") + 1;
-    if(len_ssid > 1)
-    {
-        ssid_str = malloc(len_ssid);
-        if(httpd_req_get_hdr_value_str(req, "my-connect-ssid", ssid_str, len_ssid) == ESP_OK)
-        {
-            ESP_LOGI(TAG, "http_server_wifi_connect_json_handler: Found Header => my-connect-ssid: %s", ssid_str);
-        }
+    char ssid_str[MAXIMUM_SSID_LENGTH + 1] = {0};
+    char pass_str[MAXIMUM_PASSWORD_LENGTH + 1] = {0};
+
+    esp_err_t ssid_err = httpd_req_get_hdr_value_str(req, "my-connect-ssid", ssid_str, sizeof(ssid_str));
+    esp_err_t pass_err = httpd_req_get_hdr_value_str(req, "my-connect-pwd", pass_str, sizeof(pass_str));
+
+    if (ssid_err != ESP_OK || (pass_err != ESP_OK && pass_err != ESP_ERR_NOT_FOUND)) {
+        // includes ESP_ERR_HTTPD_RESULT_TRUNC: value too long for the buffer
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid credentials");
+        return ESP_FAIL;
     }
-    //get password header
-    len_pass = httpd_req_get_hdr_value_len(req, "my-connect-pwd") + 1;
-    if(len_pass > 1)
-    {
-        pass_str = malloc(len_pass);
-        if(httpd_req_get_hdr_value_str(req, "my-connect-pwd", pass_str, len_pass) == ESP_OK)
-        {
-            ESP_LOGI(TAG, "http_server_wifi_connect_json_handler: Found Header => my-connect-pass: %s", pass_str);
-        }
-    }
+
     //update the wifi network configuration and let the wifi app know
     wifi_config_t* wifi_config = wifi_app_get_wifi_config();
     memset(wifi_config, 0x00, sizeof(wifi_config_t));
     if (ssid_str != NULL) {
-        //use bounded copy instead of memcpy, which can overflow // -1 for null termination 
+        //use bounded copy
         strncpy((char*)wifi_config->sta.ssid, ssid_str, sizeof(wifi_config->sta.ssid) - 1);
         ESP_LOGI(TAG, "SSID: %s", wifi_config->sta.ssid);
     }
 
     if (pass_str != NULL) {
-        memcpy(wifi_config->sta.password, pass_str, len_pass);
         strncpy((char*)wifi_config->sta.password, pass_str, sizeof(wifi_config->sta.password) - 1);
-        ESP_LOGI(TAG, "PASS: %s", wifi_config->sta.password);
     }
     wifi_app_send_message(WIFI_APP_MSG_CONNECTING_FROM_HTTP_SERVER);
-
-    free(ssid_str);
-    free(pass_str);
 
     return ESP_OK;
 }
