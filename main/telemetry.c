@@ -198,7 +198,7 @@ void mqtt_client_start(void)
     s_mqtt_event_group = xEventGroupCreate();
     
     // Initialize config before running task
-    mqtt_client_config()
+    mqtt_client_config();
     // Start the mqtt client task
     xTaskCreatePinnedToCore(&mqtt_client_task, 
                             "mqtt_client_task",
