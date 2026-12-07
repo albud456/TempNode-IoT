@@ -23,6 +23,7 @@
 #include "http_server.h"
 #include "app_nvs.h"
 #include "telemetry.h"
+#include "sys_event.h"
 
 // For serial console messages and debugging
 static const char TAG[] = "wifi_app";
@@ -35,13 +36,6 @@ static wifi_config_t s_wifi_config = {0};
 
 // Used to track the number of retries when a connection fails
 static int g_retry_number;
-
-// Wifi app event group handle and status bits. Signals if we are connecting from saved creds or http server input
-static EventGroupHandle_t wifi_app_event_group;
-static const EventBits_t WIFI_APP_CONNECTING_USING_SAVED_CREDS_BIT     = BIT0;
-static const EventBits_t WIFI_APP_CONNECTING_FROM_HTTP_SERVER_BIT      = BIT1;
-static const EventBits_t WIFI_APP_USER_REQUESTED_STA_DISCONNECT_BIT    = BIT2;
-static const EventBits_t WIFI_APP_STA_CONNECTED_GOT_IP_BIT             = BIT3;
 
 // Queue handle used to control main flow of events
 static QueueHandle_t wifi_app_queue_handle;
@@ -233,7 +227,7 @@ static void wifi_app_task(void *pvParameter)
                     if(app_nvs_load_sta_creds())
                     {
                         wifi_app_connect_sta();
-                        xEventGroupSetBits(wifi_app_event_group, WIFI_APP_CONNECTING_USING_SAVED_CREDS_BIT);
+                        sys_event_set_bits(WIFI_APP_CONNECTING_USING_SAVED_CREDS_BIT);
                         ESP_LOGI(TAG, "Loaded saved station credentials");
                     }
                     else
@@ -256,7 +250,7 @@ static void wifi_app_task(void *pvParameter)
                 case WIFI_APP_MSG_CONNECTING_FROM_HTTP_SERVER:
                     ESP_LOGI(TAG, "WIFI_APP_MSG_CONNECTING_FROM_HTTP_SERVER");
                     //set event bit signaling user input credentials from web server
-                    xEventGroupSetBits(wifi_app_event_group, WIFI_APP_CONNECTING_FROM_HTTP_SERVER_BIT);
+                    sys_event_set_bits(WIFI_APP_CONNECTING_FROM_HTTP_SERVER_BIT);
                     //attempt a connection to new AP
                     wifi_app_connect_sta();
                     //set number of retries to 0
@@ -270,14 +264,14 @@ static void wifi_app_task(void *pvParameter)
                 case WIFI_APP_MSG_STA_CONNECTED_WITH_IP:
                     ESP_LOGI(TAG, "WIFI_APP_MSG_STA_CONNECTED_WITH_IP");
 
-                    xEventGroupSetBits(wifi_app_event_group, WIFI_APP_STA_CONNECTED_GOT_IP_BIT);
+                    sys_event_set_bits(WIFI_APP_STA_CONNECTED_GOT_IP_BIT);
                     http_server_monitor_send_message(HTTP_MSG_WIFI_CONNECT_SUCCESS);
 
-                    eventBits = xEventGroupGetBits(wifi_app_event_group);
+                    eventBits = sys_event_get_bits();
                     if(eventBits & WIFI_APP_CONNECTING_USING_SAVED_CREDS_BIT) // save STA creds if connect success (not from nvs)
                     {
                         //clear bits incase we disconnect and start again
-                        xEventGroupClearBits(wifi_app_event_group, WIFI_APP_CONNECTING_USING_SAVED_CREDS_BIT);
+                        sys_event_clear_bits(WIFI_APP_CONNECTING_USING_SAVED_CREDS_BIT);
                     }
                     else
                     {
@@ -285,7 +279,7 @@ static void wifi_app_task(void *pvParameter)
                     }
                     if(eventBits & WIFI_APP_CONNECTING_FROM_HTTP_SERVER_BIT)
                     {
-                        xEventGroupClearBits(wifi_app_event_group, WIFI_APP_CONNECTING_FROM_HTTP_SERVER_BIT);
+                        sys_event_clear_bits(WIFI_APP_CONNECTING_FROM_HTTP_SERVER_BIT);
                     }
                     //check callback
                     if(wifi_connected_event_cb)
@@ -304,11 +298,12 @@ static void wifi_app_task(void *pvParameter)
                 case WIFI_APP_MSG_USER_REQUESTED_STA_DISCONNECT:
                     ESP_LOGI(TAG, "WIFI_APP_MSG_USER_REQUESTED_STA_DISCONNECT");
                     
-                    eventBits = xEventGroupGetBits(wifi_app_event_group);
+                    eventBits = sys_event_get_bits();
                     if(eventBits & WIFI_APP_STA_CONNECTED_GOT_IP_BIT)
                     {
-                        xEventGroupSetBits(wifi_app_event_group, WIFI_APP_USER_REQUESTED_STA_DISCONNECT_BIT);
+                        sys_event_set_bits(WIFI_APP_USER_REQUESTED_STA_DISCONNECT_BIT);
                         g_retry_number = MAXIMUM_CONNECTION_RETRIES;
+                        
                         ESP_ERROR_CHECK(esp_wifi_disconnect());
                         app_nvs_clear_sta_creds();
                         rgb_led_http_server_started();                        
@@ -319,23 +314,23 @@ static void wifi_app_task(void *pvParameter)
                 case WIFI_APP_MSG_STA_DISCONNECTED:
                     ESP_LOGI(TAG, "WIFI_APP_MSG_STA_DISCONNECTED");
 
-                    eventBits = xEventGroupGetBits(wifi_app_event_group);
+                    eventBits = sys_event_get_bits();
                     if(eventBits & WIFI_APP_CONNECTING_USING_SAVED_CREDS_BIT)
                     {
                         ESP_LOGI(TAG, "WIFI_APP_MSG_STA_DISCONNECTED: ATTEMPT USING SAVED CREDENTIALS");
-                        xEventGroupClearBits(wifi_app_event_group, WIFI_APP_CONNECTING_USING_SAVED_CREDS_BIT);
+                        sys_event_clear_bits(WIFI_APP_CONNECTING_USING_SAVED_CREDS_BIT);
                         app_nvs_clear_sta_creds();
                     }
                     else if (eventBits & WIFI_APP_CONNECTING_FROM_HTTP_SERVER_BIT)
                     {
                         ESP_LOGI(TAG, "WIFI_APP_MSG_STA_DISCONNECTED: ATTEMPT FROM HTTP SERVER INPUT");
-                        xEventGroupClearBits(wifi_app_event_group, WIFI_APP_CONNECTING_FROM_HTTP_SERVER_BIT);
+                        sys_event_clear_bits(WIFI_APP_CONNECTING_FROM_HTTP_SERVER_BIT);
                         http_server_monitor_send_message(HTTP_MSG_WIFI_CONNECT_FAIL);
                     }
                     else if (eventBits & WIFI_APP_USER_REQUESTED_STA_DISCONNECT_BIT)
                     {
                         ESP_LOGI(TAG, "WIFI_APP_MSG_STA_DISCONNECTED: USER REQUESTED DISCONNECT");
-                        xEventGroupClearBits(wifi_app_event_group, WIFI_APP_USER_REQUESTED_STA_DISCONNECT_BIT);
+                        sys_event_clear_bits(WIFI_APP_USER_REQUESTED_STA_DISCONNECT_BIT);
                         http_server_monitor_send_message(HTTP_MSG_WIFI_USER_DISCONNECT);
                     }
                     else
@@ -345,7 +340,7 @@ static void wifi_app_task(void *pvParameter)
                     }
                     if(eventBits & WIFI_APP_STA_CONNECTED_GOT_IP_BIT)
                     {
-                        xEventGroupClearBits(wifi_app_event_group, WIFI_APP_STA_CONNECTED_GOT_IP_BIT);
+                        sys_event_clear_bits(WIFI_APP_STA_CONNECTED_GOT_IP_BIT);
                     }
                     break;
 
@@ -463,9 +458,6 @@ void wifi_app_start(void)
 
     //create the message queue
     wifi_app_queue_handle = xQueueCreate(3, sizeof(wifi_app_queue_msg_t));
-
-    //create wifi application event group
-    wifi_app_event_group = xEventGroupCreate();
 
     //start the wifi app task
     xTaskCreatePinnedToCore(&wifi_app_task, 

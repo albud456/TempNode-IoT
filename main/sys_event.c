@@ -1,13 +1,9 @@
 #include "sys_event.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/event_groups.h"
-#include "freertos/task.h"
 #include "esp_check.h"
 
 static const char *TAG = "sys_event";
 
 static EventGroupHandle_t s_sys_events;
-
 
 esp_err_t sys_event_init(void)
 {

@@ -22,6 +22,7 @@
 #include "wifi_app.h"
 #include "telemetry.h"
 #include "wifi_reset_button.h"
+#include "sys_event.h"
 
 static const char *TAG = "main";
 
@@ -34,24 +35,32 @@ void wifi_application_connected_event(void)
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "Starting Server..");
+    ESP_LOGI(TAG, "TempNode-C6");
 
     esp_err_t ret = nvs_flash_init();
     //These errors can be resolved by flashing and retrying
-   if(ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND)
-    {
+    if(ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND){
         ESP_ERROR_CHECK(nvs_flash_erase());
         ret = nvs_flash_init();
     } 
     ESP_ERROR_CHECK(ret);
 
-    //Start the Wifi
+    // Init System Events
+    ret = sys_event_init();
+    if(ret != ESP_OK){
+        ESP_LOGE(TAG, "Failed to initialize sys_event (%s); halting startup", esp_err_to_name(ret));
+        while (true) {
+            // Enter degraded idle loop
+            vTaskDelay(portMAX_DELAY);
+        }
+    }
+    // Start the Wifi
     wifi_app_start();
-    //wifi reset button
+    // Wifi reset button
     wifi_reset_button_config();
-    //start client to post sensor messages
+    // Start client to post sensor messages
     mqtt_client_start();
-    //Set event callback for sntp
+    // Set event callback for sntp
     wifi_app_set_callback(&wifi_application_connected_event);
 
 }

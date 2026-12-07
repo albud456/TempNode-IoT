@@ -12,6 +12,11 @@
 #ifndef SYS_EVENT_C_
 #define SYS_EVENT_C_
 
+#include <stdbool.h>
+#include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
+
 // Wifi app event group handle and status bits. Signals if we are connecting from saved creds or http server input
 static const EventBits_t WIFI_APP_CONNECTING_USING_SAVED_CREDS_BIT     = BIT0;
 static const EventBits_t WIFI_APP_CONNECTING_FROM_HTTP_SERVER_BIT      = BIT1;
@@ -29,7 +34,7 @@ static const EventBits_t SNTP_CLOCK_SET_BIT                            = BIT5;
  *      - ESP_OK: Event group initialized successfully (or already initialized)
  *      - ESP_ERR_NO_MEM: Failed to allocate memory for the event group
  */
-void sys_event_init(void);
+esp_err_t sys_event_init(void);
 
 /**
  * @brief Sets one or more bits in the system event group.

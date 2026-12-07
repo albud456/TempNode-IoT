@@ -7,6 +7,7 @@
 #include "DHT22.h"
 #include <math.h>
 #include "sntp_time_sync.h"
+#include "sys_event.h"
 
 static const char *TAG = "mqtt_client";
 
@@ -14,28 +15,21 @@ static esp_mqtt_client_config_t s_mqtt_cfg;
 static esp_mqtt_client_handle_t s_mqtt_client = NULL;
 static char s_client_id[48]; 
 
-static EventGroupHandle_t s_mqtt_event_group = NULL;
-static const EventBits_t MQTT_CONNECTED_BIT = BIT0;
-
 
 static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data)
 {
-    esp_mqtt_event_t *event = event_data;
+    esp_mqtt_event_t *event = (esp_mqtt_event_t *)event_data;
 
     switch(event_id)
     {
         case MQTT_EVENT_CONNECTED:
             ESP_LOGI(TAG, "MQTT_CONNECTED");
-            if (s_mqtt_event_group != NULL) {
-                xEventGroupSetBits(s_mqtt_event_group, MQTT_CONNECTED_BIT);
-            }
+            sys_event_set_bits(MQTT_CONNECTED_BIT);
             break;
 
         case MQTT_EVENT_DISCONNECTED:
             ESP_LOGW(TAG, "MQTT_DISCONNECTED");
-            if (s_mqtt_event_group != NULL) {
-                xEventGroupClearBits(s_mqtt_event_group, MQTT_CONNECTED_BIT);
-            }
+            sys_event_clear_bits(MQTT_CONNECTED_BIT);
             break;
 
         case MQTT_EVENT_DATA:
@@ -174,11 +168,10 @@ static void mqtt_client_task(void *pvParameters)
 
     for(;;)
     {   
-        EventBits_t eventBits = xEventGroupWaitBits(s_mqtt_event_group,
-                                                    MQTT_CONNECTED_BIT,
-                                                    pdFALSE,
-                                                    pdTRUE,
-                                                    pdMS_TO_TICKS(10000));
+        EventBits_t eventBits = sys_event_wait_bits(MQTT_CONNECTED_BIT,
+                                                    pdMS_TO_TICKS(10000),
+                                                    false,
+                                                    false);
 
         if((eventBits & MQTT_CONNECTED_BIT) == 0) {
             ESP_LOGW(TAG, "Waiting for MQTT connection...");
@@ -194,8 +187,6 @@ static void mqtt_client_task(void *pvParameters)
 
 void mqtt_client_start(void)
 {
-    // Create the event group to signal client connection state
-    s_mqtt_event_group = xEventGroupCreate();
     
     // Initialize config before running task
     mqtt_client_config();
