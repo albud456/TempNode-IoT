@@ -91,8 +91,8 @@ static int mqtt_publish_data(const char *subtopic, float value)
         return -1;
     }
     // Check the device time is synced
-    if (!sntp_time_sync_is_synced()) {
-        ESP_LOGW(TAG, "time not synced, skipping publish");
+    if((sys_event_get_bits() & SNTP_CLOCK_SET_BIT) == 0) {
+        ESP_LOGW(TAG, "Time sync not obtained, skipping publish");
         return -1;
     }
     // JSON can't represent NaN or infinity, extra catch
@@ -163,9 +163,16 @@ static int mqtt_publish_telemetry(void)
 
 static void mqtt_client_task(void *pvParameters)
 {
-    // Initialize sensor, called directly for simplicity
+    // Initialize sensor
     setDHTgpio(DHT_GPIO);
-
+    // Wait for wifi to be connected in STA mode before attempting mqtt connection
+    EventBits_t eventBits = sys_event_wait_bits(WIFI_APP_STA_CONNECTED_GOT_IP_BIT,
+                                            portMAX_DELAY,
+                                            false,
+                                            false);
+    // MQTT Client can connect
+    mqtt_client_init_and_start();
+    
     for(;;)
     {   
         EventBits_t eventBits = sys_event_wait_bits(MQTT_CONNECTED_BIT,

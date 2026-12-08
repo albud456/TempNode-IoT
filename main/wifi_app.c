@@ -281,17 +281,8 @@ static void wifi_app_task(void *pvParameter)
                     {
                         sys_event_clear_bits(WIFI_APP_CONNECTING_FROM_HTTP_SERVER_BIT);
                     }
-                    //check callback
-                    if(wifi_connected_event_cb)
-                    {
-                        wifi_app_trigger_callback();
-                    }
-
                     //Indicate wifi connected via LED
                     rgb_led_wifi_connected();
-
-                    // MQTT Client can connect
-                    mqtt_client_init_and_start();
 
                     break;
 

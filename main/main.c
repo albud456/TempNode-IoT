@@ -26,13 +26,6 @@
 
 static const char *TAG = "main";
 
-void wifi_application_connected_event(void)
-{
-    ESP_LOGI(TAG, "Wifi application connected");
-    sntp_time_sync_task_start();
-    //TODO: add new mqtt client
-}
-
 void app_main(void)
 {
     ESP_LOGI(TAG, "TempNode-C6");
@@ -56,11 +49,11 @@ void app_main(void)
     }
     // Start the Wifi
     wifi_app_start();
+    // Start the SNTP service
+    sntp_time_sync_start();
     // Wifi reset button
     wifi_reset_button_config();
     // Start client to post sensor messages
     mqtt_client_start();
-    // Set event callback for sntp
-    wifi_app_set_callback(&wifi_application_connected_event);
 
 }
