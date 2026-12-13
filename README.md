@@ -14,7 +14,7 @@ The chart is generated automatically and shows the last 7 days (times in UTC):
 
 1. The node publishes temperature and humidity to an MQTT broker, which retains the latest message on each topic.
 2. A GitHub Action reads the retained readings and appends them to `data.csv` on the `data` branch. It is scheduled every 30 minutes; GitHub's scheduler is best-effort, so individual runs can be delayed or skipped.
-3. A second workflow runs once a day (05:17 UTC), plots the most recent 7 days from that file, and commits the image to the `data` branch.
+3. A second workflow runs once a day, plots the most recent 7 days from that file, and commits the image to the `data` branch.
 
 This README embeds that image directly from the `data` branch, so the README itself never changes. GitHub caches embedded images, so the chart can lag behind the latest run by a few hours.
 
@@ -64,7 +64,7 @@ The Wi-Fi task is the hub: Wi-Fi and IP events, web page requests and the reset 
 
 ## Security
 
-Security is a design goal of this project rather than an afterthought. See [Evolution](#evolution) for the reasoning.
+Given the current importance of online security along with the unrolling of the EU Cyber Resilience Act, security is a design goal of this project rather than an afterthought. See [Evolution](#evolution) for the reasoning.
 
 | Area | Status |
 | --- | --- |
@@ -84,7 +84,9 @@ Moving to a public, shared broker changed the threat model, and that is where se
 
 ### Next: low-power operation
 
-Testing the node outdoors showed that battery life, not connectivity, is what limits how long a remote node can run unattended. The next step is a low-power mode: keeping the radio and CPU off between samples (deep sleep with timer wake-up), bringing the access point and web server up only for provisioning or when requested, and publishing in short bursts. This has to be balanced against the clock (re-syncing time after each wake) and the publish interval the chart relies on.
+![Outdoor Test Setup](docs/setup.jpg)
+
+In outdoor testing the TempNode was powered by a 10,000mAh LiPo power bank. Battery drain was tracked over an 11 hr period and showed ~120 mA average draw within the voltage plateau region of the bank. Assuming 75-85% usable battery capacity, this currently provides approx 65 hours of remote operation time. This is reasonable for an ESP with active wifi. The next step is a low-power mode: keeping the wifi and CPU off between samples (deep sleep with timer wake-up), bringing the access point and web server up only for provisioning or when requested, and publishing in short bursts. This has to be balanced against the clock (re-syncing time after each wake) and the publish interval the chart relies on.
 
 ## Hardware
 
