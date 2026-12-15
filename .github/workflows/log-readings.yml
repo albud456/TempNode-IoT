@@ -30,7 +30,7 @@ jobs:
           set -uo pipefail
 
           log_metric () {          # $1 = metric name, $2 = topic, $3 = min, $4 = max
-            payload=$(mosquitto_sub -h broker.emqx.io -p 1883 -t "$2" -C 1 -W 20 || true)
+            payload=$(mosquitto_sub -h broker.emqx.io -p 8883 --capath /etc/ssl/certs -t "$2" -C 1 -W 20 || true)
             [ -n "$payload" ] || { echo "$1: no retained message"; return 0; }
             dt=$(jq -er '.dt' <<<"$payload") || { echo "$1: bad payload"; return 0; }
             v=$(jq -er '.v' <<<"$payload") || { echo "$1: bad payload"; return 0; }
