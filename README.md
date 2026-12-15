@@ -71,7 +71,7 @@ Given the current importance of online security along with the unrolling of the 
 | Provisioning access point protected with WPA2-PSK | Done |
 | Device only publishes: it never subscribes to or acts on broker messages | Done |
 | Payloads contain only sensor readings, no personal or network information | Done |
-| TLS for the MQTT connection, with broker certificate verification | Planned |
+| TLS for the MQTT connection, with broker certificate verification | Done |
 | Authentication for the web configuration and OTA endpoints | Planned |
 | Signed firmware images (secure boot / signature verification for OTA) | Planned |
 | Hardening of input handling and logging in the provisioning server | Planned |
