@@ -130,8 +130,8 @@ static void sntp_time_sync_task(void *pvParam) {
   for (;;) {
 
     sntp_time_sync_print_time();
-    // Edit as needed, currently rechecks time sync every 10s.
-    vTaskDelay(10000 / portTICK_PERIOD_MS);
+    // Edit as needed, currently rechecks time sync every 1hr.
+    vTaskDelay(SNTP_UPDATE_RATE_MS / portTICK_PERIOD_MS);
   }
   vTaskDelete(NULL);
 }

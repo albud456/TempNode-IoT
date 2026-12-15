@@ -11,6 +11,8 @@
 #ifndef SNTP_TIME_SYNC_H_
 #define SNTP_TIME_SYNC_H_
 
+#define SNTP_UPDATE_RATE_MS 600000
+
 /**
  * @brief starts the NTP server syncronization
  *
