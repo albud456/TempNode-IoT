@@ -10,6 +10,7 @@
 #include <math.h>
 #include <stdbool.h>
 
+
 static const char *TAG = "mqtt_client";
 
 static esp_mqtt_client_config_t s_mqtt_cfg;
@@ -38,7 +39,12 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
     break;
 
   case MQTT_EVENT_ERROR:
-    ESP_LOGE(TAG, "MQTT_ERROR");
+    if(event->error_handle->error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT){
+        ESP_LOGE(TAG, "esp-tls 0x%x, tls-stack 0x%x, verify flags 0x%x",
+                 event->error_handle->esp_tls_last_esp_err,
+                 event->error_handle->esp_tls_stack_err,
+                 event->error_handle->esp_tls_cert_verify_flags);
+    }
     break;
 
   default:
@@ -77,7 +83,8 @@ static void mqtt_client_config(void) {
            CONFIG_APP_MQTT_CLIENT_ID_PREFIX "-%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2],
            mac[3], mac[4], mac[5]);
 
-  s_mqtt_cfg.broker.address.uri = CONFIG_APP_MQTT_BROKER_URI; //"mqtts://broker.emqx.io:8883"
+  s_mqtt_cfg.broker.address.uri = CONFIG_APP_MQTT_BROKER_URI; //"mqtts://broker.emqx.io" --> old version
+  s_mqtt_cfg.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
   s_mqtt_cfg.credentials.client_id = s_client_id;
 }
 
